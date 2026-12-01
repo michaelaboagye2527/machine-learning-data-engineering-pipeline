@@ -4,7 +4,7 @@
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta, date
 from pathlib import Path
 
 import httpx
@@ -21,41 +21,79 @@ class TemporarySourceError(Exception):
 
 
 def fetch_traffic_crash(
-    limit: int = 1000,
+    start: date | None = None,
+    end: date | None = None,
 ) -> list:
-    """Fetch real traffic crash records from the Chicago API."""
+    """Fetch all matching traffic crash records from the Chicago API."""
+
+    if (start is None) != (end is None):
+        raise ValueError("Both start and end dates must be provided.")
+
+    if start and end and start > end:
+        raise ValueError("Start date cannot be after end date.")
 
     headers = {}
-
     if APP_TOKEN:
         headers["X-App-Token"] = APP_TOKEN
-
+    # return records ordered by crash_date in ascending order
     params = {
-        "$limit": limit
+        "$order": "crash_date ASC",
     }
 
-    try:
-        response = httpx.get(
-            API_URL,
-            params=params,
-            headers=headers,
-            timeout=30.0,
+    if start and end:
+        next_day = end + timedelta(days=1)
+
+        params["$where"] = (
+            f"crash_date >= '{start.isoformat()}T00:00:00' "
+            f"AND crash_date < '{next_day.isoformat()}T00:00:00'"
         )
 
-        if response.status_code == 429 or 500 <= response.status_code < 600:
-            raise TemporarySourceError(
-                f"Temporary API error: HTTP {response.status_code}"
-            )
+    records = []
+    page_size = 50000 #Maximum number of records per API request
+    offset = 0
 
-        response.raise_for_status()
+    #Establish an HTTP client
+    try:
+        with httpx.Client(timeout=60.0) as client:
+            while True:
+                page_params = {
+                    **params,
+                    "$limit": page_size,
+                    "$offset": offset,
+                }
 
-        return response.json()
+                response = client.get(
+                    API_URL,
+                    params=page_params,
+                    headers=headers,
+                )
+                #Handle temporal errors
+                if response.status_code == 429 or response.status_code >= 500:
+                    raise TemporarySourceError(
+                        f"Temporary API error: {response.status_code}"
+                    )
+                #catches other unsuccessful HTTP responses
+                response.raise_for_status()
 
-    except httpx.TimeoutException as exc:
-        raise TemporarySourceError("API request timed out") from exc
+                #converts API responds to python data
+                page = response.json()
 
-    except httpx.TransportError as exc:
-        raise TemporarySourceError("API connection failed") from exc
+                if not page:
+                    break
+
+                records.extend(page)
+
+                if len(page) < page_size:
+                    break
+
+                offset += page_size
+
+        return records
+
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise TemporarySourceError(
+            f"Temporary network error: {exc}"
+        ) from exc
 
 
 def save_bronze(
@@ -88,14 +126,20 @@ def save_bronze(
     return file_path
 
 
-def extract_and_save() -> Path:
-    """Fetch real API data and save it to Bronze storage."""
+def extract_and_save(
+    start: date | None = None,
+    end: date | None = None,
+) -> Path:
+    """Extract all matching records and save them to Bronze."""
 
-    payload = fetch_traffic_crash(limit=1000)
+    payload = fetch_traffic_crash(
+        start=start,
+        end=end,
+    )
 
     file_path = save_bronze(payload)
 
-    print(f"Retrieved {len(payload)} records from the API.")
-    print(f"Bronze file saved at: {file_path}")
+    print(f"Extracted {len(payload)} records.")
+    print(f"Bronze file saved: {file_path}")
 
     return file_path

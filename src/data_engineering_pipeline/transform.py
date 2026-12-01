@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-
+# validation stage: checks whether the data is acceptable
 def validate_record(record: dict) -> list:
     """Return a list of validation errors for one record."""
 
@@ -44,7 +44,7 @@ def validate_record(record: dict) -> list:
         except (ValueError, TypeError):
             errors.append("bac_result_value must be numeric")
 
-    # Validate crash date
+    # Validate crash date (mandatory and not in the future)
     crash_date = record.get("crash_date")
 
     if not crash_date:
@@ -66,10 +66,11 @@ def validate_record(record: dict) -> list:
 
     return errors
 
-
+# transformation stage: changes the format of the acceptable data.
 def transform_record(record: dict) -> dict:
     """Clean and standardize a valid record."""
 
+    #retrieves records that has passed validation.
     cleaned = record.copy()
 
     # Standardize text fields
@@ -83,9 +84,7 @@ def transform_record(record: dict) -> dict:
         cleaned["age"] = int(age) if age.is_integer() else age
 
     if cleaned.get("bac_result_value") not in (None, ""):
-        cleaned["bac_result_value"] = float(
-            cleaned["bac_result_value"]
-        )
+        cleaned["bac_result_value"] = float(cleaned["bac_result_value"])
 
     return cleaned
 
@@ -141,7 +140,8 @@ def transform_bronze_file(
 
         with quarantine_file.open("w", encoding="utf-8") as file:
             json.dump(rejected_records, file, indent=4, ensure_ascii=False)
-
+            
+    #Prints transformation summary
     print(f"Total records: {len(records)}")
     print(f"Valid records: {len(valid_records)}")
     print(f"Rejected records: {len(rejected_records)}")

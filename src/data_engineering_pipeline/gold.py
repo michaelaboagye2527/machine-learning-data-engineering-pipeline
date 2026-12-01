@@ -20,7 +20,6 @@ INJURY_MAPPING = {
     "NO INDICATION OF INJURY": 0,
 }
 
-# 19 of 29 features by the way
 MODEL_FEATURES = [
     "age",
     "person_type",
@@ -41,6 +40,8 @@ MODEL_FEATURES = [
     "crash_weekday",
     "is_weekend",
     "is_night",
+     "age_group",
+    "crash_time_period",
 ]
 
 
@@ -130,7 +131,7 @@ def build_gold(
             )
 
     df = load_silver_data(silver_path)
-
+    #checking if silver containes important columns for gold data
     required_columns = [
         "person_id",
         "injury_classification",
@@ -265,6 +266,8 @@ def build_gold(
             | (pl.col("_crash_datetime").dt.hour() < 6)
         ).alias("is_night"),
     )
+
+    df = add_gold_features(df)
 
     # Keep model features, target, and metadata for evaluation.
     gold_df = df.select(

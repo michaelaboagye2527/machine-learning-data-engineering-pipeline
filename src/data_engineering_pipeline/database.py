@@ -5,8 +5,9 @@ import json
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
-
+from data_engineering_pipeline.config import DATABASE
 import polars as pl
+
 
 from data_engineering_pipeline.gold import (
     find_latest_silver_file,
@@ -14,16 +15,59 @@ from data_engineering_pipeline.gold import (
 )
 
 
-DATABASE_PATH = Path("data/pipeline.sqlite3")
+DATABASE_PATH = Path(DATABASE)
 SILVER_TABLE = "silver_traffic_people"
 GOLD_TABLE = "gold_traffic_injury"
 
+# connects your database state to your incremental extraction logic.
+def get_latest_stored_date() -> date | None:
+    """Retrieve the latest crash date stored in the Silver table."""
 
+    if not DATABASE_PATH.exists():
+        return None
+
+    connection = sqlite3.connect(DATABASE_PATH)
+
+    try:
+        table = connection.execute(
+            """
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table'
+            AND name = ?
+
+            """,
+            (SILVER_TABLE,),
+        ).fetchone()
+
+        if table is None:
+            return None
+
+        result = connection.execute(
+            f"""
+            SELECT MAX(crash_date)
+            FROM {quote_identifier(SILVER_TABLE)}
+            """
+        ).fetchone()
+
+        latest_date = result[0]
+
+        if latest_date is None:
+            return None
+
+        return datetime.fromisoformat(
+            latest_date.replace("Z", "+00:00")
+        ).date()
+
+    finally:
+        connection.close()
+
+#Safely format SQL identifiers
 def quote_identifier(name: str) -> str:
     """Safely quote an SQLite identifier."""
     return '"' + name.replace('"', '""') + '"'
 
-
+# Convert Polars types into SQLite types: determines the database column's data type
 def sqlite_type(dtype) -> str:
     """Convert a Polars data type to an SQLite storage type."""
 
@@ -89,8 +133,7 @@ def ensure_table(
                 ADD COLUMN {quote_identifier(column)} {sql_type}
                 """
             )
-
-
+# determines how an individual Python value should be stored in SQLite
 def convert_value(value):
     """Convert Python values into SQLite-compatible values."""
 
@@ -117,6 +160,7 @@ def upsert_dataframe(
 
     ensure_table(connection, table_name, df)
 
+    #construct the SQL column names
     columns = df.columns
 
     column_names = ", ".join(
@@ -141,6 +185,7 @@ def upsert_dataframe(
         {update_statement}
     """
 
+    # converts every DataFrame row into a tuple of SQLite-compatible values.
     rows = [
         tuple(convert_value(value) for value in row)
         for row in df.iter_rows()
@@ -178,6 +223,7 @@ def save_to_database(
 
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
+    # Standardizes the primary key in both silver and gold dataframes
     silver_df = silver_df.with_columns(
         pl.col("person_id").cast(pl.String)
     )
@@ -199,7 +245,7 @@ def save_to_database(
         )
 
         # Deliberately simulate a failure
-       # raise RuntimeError("boom")
+        # raise RuntimeError("boom")
 
         # Load Gold data
         upsert_dataframe(
@@ -221,11 +267,30 @@ def save_to_database(
 
 
 
-def load_latest_batches() -> None:
-    """Locate the latest Silver and Gold files and save them."""
 
-    silver_file = find_latest_silver_file()
-    gold_file = find_latest_gold_file()
+def load_latest_batches(
+    silver_file: str | Path | None = None,
+    gold_file: str | Path | None = None,
+) -> None:
+    """Load the specified Silver and Gold files into SQLite."""
+
+    silver_file = (
+        Path(silver_file)
+        if silver_file is not None
+        else find_latest_silver_file()
+    )
+
+    gold_file = (
+        Path(gold_file)
+        if gold_file is not None
+        else find_latest_gold_file()
+    )
+
+    if not silver_file.is_file():
+        raise FileNotFoundError(f"Silver file not found: {silver_file}")
+
+    if not gold_file.is_file():
+        raise FileNotFoundError(f"Gold file not found: {gold_file}")
 
     print(f"Silver source: {silver_file.resolve()}")
     print(f"Gold source: {gold_file.resolve()}")
@@ -237,6 +302,7 @@ def load_latest_batches() -> None:
     print(f"Gold records: {gold_df.height}")
 
     save_to_database(silver_df, gold_df)
+
 
 
 if __name__ == "__main__":
