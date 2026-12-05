@@ -1,4 +1,3 @@
-
 """Central configuration for the Chicago traffic crashes data pipeline."""
 
 import os
@@ -8,13 +7,45 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Database configuration
-DATABASE = os.getenv("DATABASE_URL") or "data/pipeline.sqlite3"
+# PostgreSQL connection string is read from .env.
+# If unavailable, use SQLite for local development.
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+DATABASE = DATABASE_URL or "data/pipeline.sqlite3"
+
+IS_POSTGRES = DATABASE.startswith(("postgresql://", "postgres://"))
 
 # Raw data storage (Bronze layer)
+# Storage configuration
+# Supports local filesystem and Supabase Storage.
+
+STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").lower()
+
 BRONZE_DIR = os.getenv("BRONZE_DIR") or "data/bronze"
+
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY")
+
+SUPABASE_BUCKET = os.getenv(
+    "SUPABASE_BUCKET",
+    "traffic-crash-data",
+)
+
+if STORAGE_BACKEND not in ("local", "supabase"):
+    raise ValueError(
+        "STORAGE_BACKEND must be either 'local' or 'supabase'."
+    )
+
+if STORAGE_BACKEND == "supabase":
+    if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+        raise ValueError(
+            "SUPABASE_URL and SUPABASE_SECRET_KEY are required "
+            "when using Supabase Storage."
+        )
 
 # Chicago Data Portal API configuration
 API_URL = "https://data.cityofchicago.org/resource/u6pd-qa9d.json"
+
 CHICAGO_APP_TOKEN = os.getenv("CHICAGO_APP_TOKEN")
 
 # Data ingestion settings

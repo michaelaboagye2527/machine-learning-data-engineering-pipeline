@@ -1,10 +1,9 @@
-
 from datetime import date, timedelta
 
 import pytest
 
-from data_engineering_pipeline.flow import determine_date_range
 from data_engineering_pipeline.config import FIRST_LOAD_DAYS, OVERLAP_DAYS
+from data_engineering_pipeline.flow import determine_date_range
 
 
 def test_first_load_date_range():

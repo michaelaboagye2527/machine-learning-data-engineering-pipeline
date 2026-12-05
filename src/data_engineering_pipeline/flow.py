@@ -1,7 +1,6 @@
-
 """Prefect orchestration for the Chicago traffic crashes pipeline."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from prefect import flow, task
 from prefect.states import State
@@ -10,27 +9,23 @@ from data_engineering_pipeline.config import (
     FIRST_LOAD_DAYS,
     OVERLAP_DAYS,
 )
-
 from data_engineering_pipeline.database import (
     get_latest_stored_date,
     load_latest_batches,
 )
-
 from data_engineering_pipeline.extract import (
     TemporarySourceError,
     extract_and_save,
 )
-
+from data_engineering_pipeline.gold import build_gold
 from data_engineering_pipeline.transform import (
     transform_bronze_file,
 )
 
-from data_engineering_pipeline.gold import build_gold
-
-
 # ==========================================
 # 1. RETRY CONDITION
 # ==========================================
+
 
 def is_temporary(task, task_run, state: State) -> bool:
     """Retry only TemporarySourceError failures."""
@@ -49,19 +44,20 @@ def is_temporary(task, task_run, state: State) -> bool:
 # 2. PREFECT TASKS
 # ==========================================
 
-#Find the latest stored crash date
+
+# Find the latest stored crash date
 @task(name="get-database-watermark")
 def get_watermark_task():
     return get_latest_stored_date()
 
-#extracts API data into Bronze
+
+# extracts API data into Bronze
 @task(
     name="extract-bronze-data",
     retries=3,
     retry_delay_seconds=[5, 30, 60],
     retry_condition_fn=is_temporary,
 )
-
 def extract_task(start: date, end: date):
     return extract_and_save(start=start, end=end)
 
@@ -88,6 +84,7 @@ def load_task(silver_file, gold_file):
 # 3. DATE RANGE LOGIC
 # ==========================================
 
+
 def determine_date_range(
     latest_date: date | None,
     start: date | None = None,
@@ -100,14 +97,10 @@ def determine_date_range(
     # Explicit dates mean historical backfill.
     if start is not None:
         if end is None:
-            raise ValueError(
-                "Both start and end dates are required for backfill."
-            )
+            raise ValueError("Both start and end dates are required for backfill.")
 
         if start > end:
-            raise ValueError(
-                "Start date cannot be after end date."
-            )
+            raise ValueError("Start date cannot be after end date.")
 
         return start, end
 
@@ -123,9 +116,7 @@ def determine_date_range(
         start = latest_date - timedelta(days=OVERLAP_DAYS)
 
     if start > end:
-        raise ValueError(
-            "Calculated start date is after end date."
-        )
+        raise ValueError("Calculated start date is after end date.")
 
     return start, end
 
@@ -133,6 +124,7 @@ def determine_date_range(
 # ==========================================
 # 4. MAIN PREFECT FLOW
 # ==========================================
+
 
 @flow(name="chicago-traffic-crashes-pipeline")
 def traffic_crashes_pipeline(
@@ -144,22 +136,12 @@ def traffic_crashes_pipeline(
     print("Starting Chicago traffic crashes pipeline.")
 
     # Convert explicit date strings to date objects.
-    start_date = (
-        date.fromisoformat(start)
-        if start is not None
-        else None
-    )
+    start_date = date.fromisoformat(start) if start is not None else None
 
-    end_date = (
-        date.fromisoformat(end)
-        if end is not None
-        else None
-    )
+    end_date = date.fromisoformat(end) if end is not None else None
 
     if (start_date is None) != (end_date is None):
-        raise ValueError(
-            "Provide both start and end dates for backfill."
-        )
+        raise ValueError("Provide both start and end dates for backfill.")
 
     # 1. Retrieve database watermark.
     latest_date = get_watermark_task()
@@ -173,10 +155,7 @@ def traffic_crashes_pipeline(
         end=end_date,
     )
 
-    print(
-        f"Extraction window: "
-        f"{extraction_start} to {extraction_end}"
-    )
+    print(f"Extraction window: {extraction_start} to {extraction_end}")
 
     # 3. Extract API data into Bronze.
     bronze_file = extract_task(
@@ -185,9 +164,7 @@ def traffic_crashes_pipeline(
     )
 
     # 4. Transform Bronze into Silver and Quarantine.
-    silver_file, quarantine_file = transform_task(
-        bronze_file
-    )
+    silver_file, quarantine_file = transform_task(bronze_file)
 
     print(f"Silver file: {silver_file}")
     print(f"Quarantine file: {quarantine_file}")
@@ -195,7 +172,7 @@ def traffic_crashes_pipeline(
     # 5. Build Gold dataset.
     gold_file = gold_task(silver_file)
 
-    # 6. Load Silver and Gold into SQLite.
+    # 6. Load Silver and Gold into database.
     load_task(
         silver_file=silver_file,
         gold_file=gold_file,
@@ -206,10 +183,7 @@ def traffic_crashes_pipeline(
     return {
         "bronze_file": str(bronze_file),
         "silver_file": str(silver_file),
-        "quarantine_file": (
-            str(quarantine_file)
-            if quarantine_file else None
-        ),
+        "quarantine_file": (str(quarantine_file) if quarantine_file else None),
         "gold_file": str(gold_file),
         "extraction_start": str(extraction_start),
         "extraction_end": str(extraction_end),

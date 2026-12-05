@@ -1,14 +1,19 @@
-
 """Extract Chicago traffic crash data and save it to Bronze storage."""
 
 import json
 import os
 import uuid
-from datetime import datetime, timezone, timedelta, date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
+
+import tempfile
+
+from data_engineering_pipeline.config import STORAGE_BACKEND
+from data_engineering_pipeline.storage import upload_file
+
 
 load_dotenv()
 
@@ -49,10 +54,10 @@ def fetch_traffic_crash(
         )
 
     records = []
-    page_size = 50000 #Maximum number of records per API request
+    page_size = 50000  # Maximum number of records per API request
     offset = 0
 
-    #Establish an HTTP client
+    # Establish an HTTP client
     try:
         with httpx.Client(timeout=60.0) as client:
             while True:
@@ -67,15 +72,13 @@ def fetch_traffic_crash(
                     params=page_params,
                     headers=headers,
                 )
-                #Handle temporal errors
+                # Handle temporal errors
                 if response.status_code == 429 or response.status_code >= 500:
-                    raise TemporarySourceError(
-                        f"Temporary API error: {response.status_code}"
-                    )
-                #catches other unsuccessful HTTP responses
+                    raise TemporarySourceError(f"Temporary API error: {response.status_code}")
+                # catches other unsuccessful HTTP responses
                 response.raise_for_status()
 
-                #converts API responds to python data
+                # converts API responds to python data
                 page = response.json()
 
                 if not page:
@@ -91,26 +94,19 @@ def fetch_traffic_crash(
         return records
 
     except (httpx.TimeoutException, httpx.TransportError) as exc:
-        raise TemporarySourceError(
-            f"Temporary network error: {exc}"
-        ) from exc
+        raise TemporarySourceError(f"Temporary network error: {exc}") from exc
+
 
 
 def save_bronze(
     payload: list,
     source: str = API_URL,
     bronze_dir: str = "data/bronze",
-) -> Path:
-    """Save the original API response with ingestion metadata."""
+) -> str | Path:
+    """Save the original API response locally or in Supabase Storage."""
 
-    ingested_at = datetime.now(timezone.utc)
-
-    output_dir = (
-        Path(bronze_dir)
-        / f"ingest_date={ingested_at.strftime('%Y-%m-%d')}"
-    )
-
-    output_dir.mkdir(parents=True, exist_ok=True)
+    ingested_at = datetime.now(UTC)
+    date_partition = f"ingest_date={ingested_at.strftime('%Y-%m-%d')}"
 
     record = {
         "_source": source,
@@ -118,28 +114,50 @@ def save_bronze(
         "data": payload,
     }
 
-    file_path = output_dir / f"{uuid.uuid4()}.json"
+    file_name = f"{uuid.uuid4()}.json"
 
-    with file_path.open("w", encoding="utf-8") as file:
-        json.dump(record, file, indent=4, ensure_ascii=False)
+    # Local development: preserve the existing filesystem behaviour.
+    if STORAGE_BACKEND == "local":
+        output_dir = Path(bronze_dir) / date_partition
+        output_dir.mkdir(parents=True, exist_ok=True)
 
-    return file_path
+        file_path = output_dir / file_name
+
+        with file_path.open("w", encoding="utf-8") as file:
+            json.dump(record, file, indent=4, ensure_ascii=False)
+
+        return file_path
+
+    # Production: upload directly to Supabase Storage.
+    object_path = f"bronze/{date_partition}/{file_name}"
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_file = Path(temp_dir) / file_name
+
+        with temp_file.open("w", encoding="utf-8") as file:
+            json.dump(record, file, indent=4, ensure_ascii=False)
+
+        file_ref = upload_file(
+            source_path=temp_file,
+            object_path=object_path,
+        )
+
+    return file_ref
+
+
 
 
 def extract_and_save(
     start: date | None = None,
     end: date | None = None,
-) -> Path:
-    """Extract all matching records and save them to Bronze."""
+) -> str | Path:
+    """Extract Chicago crash records and save them to Bronze storage."""
 
-    payload = fetch_traffic_crash(
-        start=start,
-        end=end,
-    )
-
-    file_path = save_bronze(payload)
+    payload = fetch_traffic_crash(start=start, end=end)
+    file_ref = save_bronze(payload)
 
     print(f"Extracted {len(payload)} records.")
-    print(f"Bronze file saved: {file_path}")
+    print(f"Bronze file reference: {file_ref}")
 
-    return file_path
+    return file_ref
+

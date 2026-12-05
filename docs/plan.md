@@ -73,9 +73,11 @@ Rules:
 
 ## Layers
 
-- Bronze: the JSON response exactly as received, plus where and when we got it
-- Silver: one typed row per location and day
-- Gold: daily temperature range, 7-day average max temperature, rainy-day flag
+- **Bronze:** Stores the original Chicago Traffic Crashes API JSON responses exactly as received, alongside source information and ingestion timestamps. Data is partitioned by ingestion date.
+
+- **Silver:** Cleans, validates, and standardizes crash participant records. Enforces required identifiers, validates data types and important fields, and quarantines invalid records.
+
+- **Gold:** Produces analytics-ready crash data and machine-learning features using Polars. Derives `serious_injury`, `crash_hour`, `crash_month`, `crash_weekday`, `is_weekend`, `is_night`, `age_group`, and `crash_time_period`. Outputs processed data in Parquet format.
 
 
 

@@ -1,47 +1,95 @@
-
-"""Store Silver and Gold datasets in SQLite using upserts."""
+"""Store Silver and Gold datasets in SQLite or PostgreSQL using upserts."""
 
 import json
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
-from data_engineering_pipeline.config import DATABASE
+
 import polars as pl
+import psycopg
 
+import tempfile
+from pathlib import Path, PurePosixPath
 
+from data_engineering_pipeline.config import DATABASE, STORAGE_BACKEND
 from data_engineering_pipeline.gold import (
     find_latest_silver_file,
     load_silver_data,
 )
+from data_engineering_pipeline.storage import (
+    SUPABASE_PREFIX,
+    download_file,
+)
 
-
-DATABASE_PATH = Path(DATABASE)
 SILVER_TABLE = "silver_traffic_people"
 GOLD_TABLE = "gold_traffic_injury"
 
-# connects your database state to your incremental extraction logic.
+IS_POSTGRES = str(DATABASE).startswith(("postgresql://", "postgres://"))
+
+# Keep this for compatibility with local SQLite usage.
+DATABASE_PATH = Path(DATABASE) if not IS_POSTGRES else None
+
+
+def is_postgres(database: str | Path) -> bool:
+    """Determine whether the configured database is PostgreSQL."""
+    return str(database).startswith(("postgresql://", "postgres://"))
+
+
+def connect_database(database: str | Path):
+    """Connect to either SQLite or PostgreSQL."""
+
+    if is_postgres(database):
+        return psycopg.connect(str(database), sslmode="require")
+
+    database_path = Path(database)
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+
+    return sqlite3.connect(database_path)
+
+
+def quote_identifier(name: str) -> str:
+    """Safely quote a SQL identifier."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def get_latest_stored_date() -> date | None:
     """Retrieve the latest crash date stored in the Silver table."""
 
-    if not DATABASE_PATH.exists():
+    if not IS_POSTGRES and not DATABASE_PATH.exists():
         return None
 
-    connection = sqlite3.connect(DATABASE_PATH)
+    connection = connect_database(DATABASE)
 
     try:
-        table = connection.execute(
-            """
-            SELECT name
-            FROM sqlite_master
-            WHERE type = 'table'
-            AND name = ?
+        if IS_POSTGRES:
+            table = connection.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.tables
+                    WHERE table_schema = current_schema()
+                    AND table_name = %s
+                )
+                """,
+                (SILVER_TABLE,),
+            ).fetchone()
 
-            """,
-            (SILVER_TABLE,),
-        ).fetchone()
+            if not table or not table[0]:
+                return None
 
-        if table is None:
-            return None
+        else:
+            table = connection.execute(
+                """
+                SELECT name
+                FROM sqlite_master
+                WHERE type = 'table'
+                AND name = ?
+                """,
+                (SILVER_TABLE,),
+            ).fetchone()
+
+            if table is None:
+                return None
 
         result = connection.execute(
             f"""
@@ -55,21 +103,20 @@ def get_latest_stored_date() -> date | None:
         if latest_date is None:
             return None
 
-        return datetime.fromisoformat(
-            latest_date.replace("Z", "+00:00")
-        ).date()
+        if isinstance(latest_date, datetime):
+            return latest_date.date()
+
+        if isinstance(latest_date, date):
+            return latest_date
+
+        return datetime.fromisoformat(str(latest_date).replace("Z", "+00:00")).date()
 
     finally:
         connection.close()
 
-#Safely format SQL identifiers
-def quote_identifier(name: str) -> str:
-    """Safely quote an SQLite identifier."""
-    return '"' + name.replace('"', '""') + '"'
 
-# Convert Polars types into SQLite types: determines the database column's data type
 def sqlite_type(dtype) -> str:
-    """Convert a Polars data type to an SQLite storage type."""
+    """Convert Polars data types into SQLite types."""
 
     name = str(dtype)
 
@@ -82,31 +129,51 @@ def sqlite_type(dtype) -> str:
     return "TEXT"
 
 
+def postgres_type(dtype) -> str:
+    """Convert Polars data types into PostgreSQL types."""
+
+    name = str(dtype)
+
+    if name.startswith("Boolean"):
+        return "BOOLEAN"
+
+    if name.startswith(("Int", "UInt")):
+        return "BIGINT"
+
+    if name.startswith("Float"):
+        return "DOUBLE PRECISION"
+
+    if name.startswith("Decimal"):
+        return "NUMERIC"
+
+    if name.startswith("Datetime"):
+        return "TIMESTAMP"
+
+    if name.startswith("Date"):
+        return "DATE"
+
+    return "TEXT"
+
+
 def validate_primary_key(df: pl.DataFrame) -> None:
     """Ensure person_id is present, non-null and unique."""
 
     if "person_id" not in df.columns:
         raise ValueError("The DataFrame must contain person_id.")
 
-    df = df.with_columns(
-        pl.col("person_id").cast(pl.String)
-    )
+    ids = df["person_id"].cast(pl.String)
 
-    if df["person_id"].null_count() > 0:
+    if ids.null_count() > 0:
         raise ValueError("person_id contains null values.")
 
-    if df.filter(pl.col("person_id").str.strip_chars() == "").height:
+    if df.filter(ids.str.strip_chars() == "").height:
         raise ValueError("person_id contains empty values.")
 
-    if df["person_id"].n_unique() != df.height:
+    if ids.n_unique() != df.height:
         raise ValueError("Duplicate person_id values detected.")
 
 
-def ensure_table(
-    connection: sqlite3.Connection,
-    table_name: str,
-    df: pl.DataFrame,
-) -> None:
+def ensure_table(connection, table_name: str, df: pl.DataFrame) -> None:
     """Create a table and add any missing DataFrame columns."""
 
     connection.execute(
@@ -117,31 +184,47 @@ def ensure_table(
         """
     )
 
-    existing_columns = {
-        row[1]
-        for row in connection.execute(
-            f"PRAGMA table_info({quote_identifier(table_name)})")
-    }
+    if isinstance(connection, sqlite3.Connection):
+        existing_columns = {
+            row[1]
+            for row in connection.execute(f"PRAGMA table_info({quote_identifier(table_name)})")
+        }
+        type_converter = sqlite_type
+
+    else:
+        existing_columns = {
+            row[0]
+            for row in connection.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                AND table_name = %s
+                """,
+                (table_name,),
+            ).fetchall()
+        }
+        type_converter = postgres_type
 
     for column, dtype in df.schema.items():
         if column not in existing_columns:
-            sql_type = sqlite_type(dtype)
-
             connection.execute(
                 f"""
                 ALTER TABLE {quote_identifier(table_name)}
-                ADD COLUMN {quote_identifier(column)} {sql_type}
+                ADD COLUMN {quote_identifier(column)}
+                {type_converter(dtype)}
                 """
             )
-# determines how an individual Python value should be stored in SQLite
-def convert_value(value):
-    """Convert Python values into SQLite-compatible values."""
+
+
+def convert_value(value, postgres: bool = False):
+    """Convert Python values into database-compatible values."""
 
     if isinstance(value, bool):
-        return int(value)
+        return value if postgres else int(value)
 
     if isinstance(value, (datetime, date)):
-        return value.isoformat()
+        return value if postgres else value.isoformat()
 
     if isinstance(value, (dict, list)):
         return json.dumps(value)
@@ -149,116 +232,125 @@ def convert_value(value):
     return value
 
 
-def upsert_dataframe(
-    connection: sqlite3.Connection,
-    table_name: str,
-    df: pl.DataFrame,
-) -> None:
+def upsert_dataframe(connection, table_name: str, df: pl.DataFrame) -> None:
     """Insert new records or update existing records."""
 
-    validate_primary_key(df)
+    df = df.with_columns(pl.col("person_id").cast(pl.String))
 
+    validate_primary_key(df)
     ensure_table(connection, table_name, df)
 
-    #construct the SQL column names
     columns = df.columns
 
-    column_names = ", ".join(
-        quote_identifier(column) for column in columns
-    )
+    column_names = ", ".join(quote_identifier(column) for column in columns)
 
-    placeholders = ", ".join("?" for _ in columns)
+    postgres = not isinstance(connection, sqlite3.Connection)
+    placeholder = "%s" if postgres else "?"
 
-    update_columns = [
-        column for column in columns if column != "person_id"
-    ]
+    placeholders = ", ".join(placeholder for _ in columns)
 
-    update_statement = ", ".join(
-        f"{quote_identifier(column)} = excluded.{quote_identifier(column)}"
-        for column in update_columns
-    )
+    update_columns = [column for column in columns if column != "person_id"]
+
+    if update_columns:
+        update_statement = ", ".join(
+            f"{quote_identifier(column)} = excluded.{quote_identifier(column)}"
+            for column in update_columns
+        )
+
+        conflict_action = f"DO UPDATE SET {update_statement}"
+
+    else:
+        conflict_action = "DO NOTHING"
 
     sql = f"""
         INSERT INTO {quote_identifier(table_name)} ({column_names})
         VALUES ({placeholders})
-        ON CONFLICT("person_id") DO UPDATE SET
-        {update_statement}
+        ON CONFLICT ("person_id") {conflict_action}
     """
 
-    # converts every DataFrame row into a tuple of SQLite-compatible values.
     rows = [
-        tuple(convert_value(value) for value in row)
-        for row in df.iter_rows()
+        tuple(convert_value(value, postgres=postgres) for value in row) for row in df.iter_rows()
     ]
 
-    connection.executemany(sql, rows)
+    cursor = connection.cursor()
+
+    try:
+        cursor.executemany(sql, rows)
+    finally:
+        cursor.close()
 
     print(f"Upserted {len(rows)} records into {table_name}.")
 
 
-def find_latest_gold_file(gold_dir: Path = Path("data/gold")) -> Path:
+def find_latest_gold_file(
+    gold_dir: Path = Path("data/gold"),
+) -> Path:
     """Find the most recently modified Gold Parquet file."""
 
     if not gold_dir.exists():
-        raise FileNotFoundError(
-            f"Gold directory does not exist: {gold_dir.resolve()}"
-        )
+        raise FileNotFoundError(f"Gold directory does not exist: {gold_dir.resolve()}")
 
     files = list(gold_dir.rglob("*.parquet"))
 
     if not files:
-        raise FileNotFoundError(
-            f"No Gold Parquet files found inside {gold_dir.resolve()}"
-        )
+        raise FileNotFoundError(f"No Gold Parquet files found inside {gold_dir.resolve()}")
 
     return max(files, key=lambda file: file.stat().st_mtime)
-
 
 
 def save_to_database(
     silver_df: pl.DataFrame,
     gold_df: pl.DataFrame,
+    db_path: str | Path | None = None,
 ) -> None:
-    """Save both datasets atomically in one SQLite transaction."""
+    """Save Silver and Gold datasets atomically in one transaction."""
 
-    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    database = db_path if db_path is not None else DATABASE
 
-    # Standardizes the primary key in both silver and gold dataframes
-    silver_df = silver_df.with_columns(
-        pl.col("person_id").cast(pl.String)
-    )
+    silver_df = silver_df.with_columns(pl.col("person_id").cast(pl.String))
 
-    gold_df = gold_df.with_columns(
-        pl.col("person_id").cast(pl.String)
-    )
+    gold_df = gold_df.with_columns(pl.col("person_id").cast(pl.String))
 
-    connection = sqlite3.connect(DATABASE_PATH)
+    connection = connect_database(database)
 
     try:
-        connection.execute("BEGIN")
+        if isinstance(connection, sqlite3.Connection):
+            connection.execute("BEGIN")
 
-        # Load Silver data
-        upsert_dataframe(
-            connection,
-            SILVER_TABLE,
-            silver_df,
-        )
+            upsert_dataframe(
+                connection,
+                SILVER_TABLE,
+                silver_df,
+            )
 
-        # Deliberately simulate a failure
-        # raise RuntimeError("boom")
+            upsert_dataframe(
+                connection,
+                GOLD_TABLE,
+                gold_df,
+            )
 
-        # Load Gold data
-        upsert_dataframe(
-            connection,
-            GOLD_TABLE,
-            gold_df,
-        )
+            connection.commit()
 
-        connection.commit()
+        else:
+            with connection.transaction():
+                upsert_dataframe(
+                    connection,
+                    SILVER_TABLE,
+                    silver_df,
+                )
+
+                upsert_dataframe(
+                    connection,
+                    GOLD_TABLE,
+                    gold_df,
+                )
+
         print("Both datasets saved successfully.")
 
     except Exception:
-        connection.rollback()
+        if isinstance(connection, sqlite3.Connection):
+            connection.rollback()
+
         print("Database transaction failed. Changes rolled back.")
         raise
 
@@ -266,43 +358,79 @@ def save_to_database(
         connection.close()
 
 
-
-
 def load_latest_batches(
     silver_file: str | Path | None = None,
     gold_file: str | Path | None = None,
 ) -> None:
-    """Load the specified Silver and Gold files into SQLite."""
+    """Load Silver and Gold files locally or from Supabase into the database."""
 
-    silver_file = (
-        Path(silver_file)
-        if silver_file is not None
-        else find_latest_silver_file()
-    )
+    if STORAGE_BACKEND == "supabase":
+        if silver_file is None or gold_file is None:
+            raise ValueError(
+                "Both Silver and Gold file references must be provided "
+                "when using Supabase Storage."
+            )
 
-    gold_file = (
-        Path(gold_file)
-        if gold_file is not None
-        else find_latest_gold_file()
-    )
+    else:
+        silver_file = (
+            Path(silver_file)
+            if silver_file is not None
+            else find_latest_silver_file()
+        )
 
-    if not silver_file.is_file():
-        raise FileNotFoundError(f"Silver file not found: {silver_file}")
+        gold_file = (
+            Path(gold_file)
+            if gold_file is not None
+            else find_latest_gold_file()
+        )
 
-    if not gold_file.is_file():
-        raise FileNotFoundError(f"Gold file not found: {gold_file}")
+    silver_ref = str(silver_file)
+    gold_ref = str(gold_file)
 
-    print(f"Silver source: {silver_file.resolve()}")
-    print(f"Gold source: {gold_file.resolve()}")
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
 
-    silver_df = load_silver_data(silver_file)
-    gold_df = pl.read_parquet(gold_file)
+        # Download Silver if it is stored in Supabase.
+        if silver_ref.startswith(SUPABASE_PREFIX):
+            silver_object = silver_ref.removeprefix(SUPABASE_PREFIX)
 
-    print(f"Silver records: {silver_df.height}")
-    print(f"Gold records: {gold_df.height}")
+            local_silver = download_file(
+                silver_ref,
+                temp_path / "silver" / PurePosixPath(silver_object).name,
+            )
+        else:
+            local_silver = Path(silver_ref)
 
-    save_to_database(silver_df, gold_df)
+        # Download Gold if it is stored in Supabase.
+        if gold_ref.startswith(SUPABASE_PREFIX):
+            gold_object = gold_ref.removeprefix(SUPABASE_PREFIX)
 
+            local_gold = download_file(
+                gold_ref,
+                temp_path / "gold" / PurePosixPath(gold_object).name,
+            )
+        else:
+            local_gold = Path(gold_ref)
+
+        # Confirm both files exist before reading them.
+        if not local_silver.is_file():
+            raise FileNotFoundError(f"Silver file not found: {silver_ref}")
+
+        if not local_gold.is_file():
+            raise FileNotFoundError(f"Gold file not found: {gold_ref}")
+
+        print(f"Silver source: {silver_ref}")
+        print(f"Gold source: {gold_ref}")
+
+        # Load both datasets into memory.
+        silver_df = load_silver_data(local_silver)
+        gold_df = pl.read_parquet(local_gold)
+
+        print(f"Silver records: {silver_df.height}")
+        print(f"Gold records: {gold_df.height}")
+
+        # Save both datasets using the existing database transaction.
+        save_to_database(silver_df, gold_df)
 
 
 if __name__ == "__main__":

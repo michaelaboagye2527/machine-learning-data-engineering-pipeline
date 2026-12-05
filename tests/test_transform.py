@@ -1,13 +1,12 @@
-
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from data_engineering_pipeline.transform import (
-    validate_record,
-    transform_record,
     transform_bronze_file,
+    transform_record,
+    validate_record,
 )
 
 
@@ -26,6 +25,7 @@ def valid_record():
 # 1. VALIDATE_RECORD TESTS
 # ==========================================
 
+
 def test_valid_record_returns_no_errors(valid_record):
     assert validate_record(valid_record) == []
 
@@ -35,9 +35,7 @@ def test_valid_record_returns_no_errors(valid_record):
     ["person_id", "crash_record_id"],
 )
 @pytest.mark.parametrize("value", [None, "", "   "])
-def test_required_fields_cannot_be_empty(
-    valid_record, field, value
-):
+def test_required_fields_cannot_be_empty(valid_record, field, value):
     valid_record[field] = value
 
     errors = validate_record(valid_record)
@@ -46,9 +44,7 @@ def test_required_fields_cannot_be_empty(
 
 
 @pytest.mark.parametrize("age", [-1, 121])
-def test_age_outside_valid_range_is_rejected(
-    valid_record, age
-):
+def test_age_outside_valid_range_is_rejected(valid_record, age):
     valid_record["age"] = age
 
     errors = validate_record(valid_record)
@@ -115,7 +111,7 @@ def test_invalid_crash_date_is_rejected(valid_record):
 
 
 def test_future_crash_date_is_rejected(valid_record):
-    future_date = datetime.now(timezone.utc) + timedelta(days=1)
+    future_date = datetime.now(UTC) + timedelta(days=1)
 
     valid_record["crash_date"] = future_date.isoformat()
 
@@ -139,6 +135,7 @@ def test_multiple_validation_errors_are_returned(
 # ==========================================
 # 2. TRANSFORM_RECORD TESTS
 # ==========================================
+
 
 def test_transform_record_trims_whitespace(valid_record):
     valid_record["person_id"] = " 12345 "
@@ -203,9 +200,8 @@ def test_transform_record_does_not_modify_original(
 # 3. TRANSFORM_BRONZE_FILE TESTS
 # ==========================================
 
-def test_valid_records_are_saved_to_silver(
-    tmp_path, valid_record
-):
+
+def test_valid_records_are_saved_to_silver(tmp_path, valid_record):
     bronze_file = tmp_path / "bronze.json"
 
     bronze_file.write_text(
@@ -229,9 +225,7 @@ def test_valid_records_are_saved_to_silver(
     assert silver_data[0]["age"] == 30
 
 
-def test_invalid_records_are_saved_to_quarantine(
-    tmp_path, valid_record
-):
+def test_invalid_records_are_saved_to_quarantine(tmp_path, valid_record):
     invalid_record = valid_record.copy()
     invalid_record["age"] = 150
 
@@ -256,23 +250,17 @@ def test_invalid_records_are_saved_to_quarantine(
         quarantine_data = json.load(file)
 
     assert len(quarantine_data) == 1
-    assert "age must be between 0 and 120" in (
-        quarantine_data[0]["errors"]
-    )
+    assert "age must be between 0 and 120" in (quarantine_data[0]["errors"])
 
 
-def test_valid_and_invalid_records_are_separated(
-    tmp_path, valid_record
-):
+def test_valid_and_invalid_records_are_separated(tmp_path, valid_record):
     invalid_record = valid_record.copy()
     invalid_record["age"] = 150
 
     bronze_file = tmp_path / "bronze.json"
 
     bronze_file.write_text(
-        json.dumps({
-            "data": [valid_record, invalid_record]
-        }),
+        json.dumps({"data": [valid_record, invalid_record]}),
         encoding="utf-8",
     )
 
@@ -315,9 +303,7 @@ def test_empty_bronze_dataset_creates_empty_silver(
         assert json.load(file) == []
 
 
-def test_quarantine_preserves_original_record(
-    tmp_path, valid_record
-):
+def test_quarantine_preserves_original_record(tmp_path, valid_record):
     invalid_record = valid_record.copy()
     invalid_record["age"] = 150
 

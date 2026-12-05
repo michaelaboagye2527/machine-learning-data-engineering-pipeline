@@ -10,7 +10,9 @@ dependencies = [
     "pandas>=3.1.1",
     "polars>=2.1.0",
     "prefect>=3.9.4",
+    "psycopg[binary]>=3.3.9",
     "python-dotenv>=1.2.4",
+    "supabase>=2.34.1",
 ]
 
 [project.scripts]
@@ -28,6 +30,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

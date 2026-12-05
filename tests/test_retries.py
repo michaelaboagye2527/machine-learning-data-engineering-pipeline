@@ -8,9 +8,7 @@ def test_temporary_error_should_trigger_retry():
     """Temporary source errors should be retried."""
 
     state = Mock()
-    state.result.side_effect = TemporarySourceError(
-        "API temporarily unavailable"
-    )
+    state.result.side_effect = TemporarySourceError("API temporarily unavailable")
 
     assert is_temporary(None, None, state) is True
 
@@ -19,9 +17,7 @@ def test_permanent_error_should_not_trigger_retry():
     """Permanent errors should not be retried."""
 
     state = Mock()
-    state.result.side_effect = ValueError(
-        "Invalid data"
-    )
+    state.result.side_effect = ValueError("Invalid data")
 
     assert is_temporary(None, None, state) is False
 

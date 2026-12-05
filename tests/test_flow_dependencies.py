@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import data_engineering_pipeline.flow as pipeline_flow
@@ -42,21 +41,11 @@ def test_pipeline_executes_tasks_in_order(monkeypatch):
         assert gold_file == Path("gold.parquet")
 
     # Replace the actual functions with mocks
-    monkeypatch.setattr(
-        pipeline_flow, "get_latest_stored_date", mock_watermark
-    )
-    monkeypatch.setattr(
-        pipeline_flow, "extract_and_save", mock_extract
-    )
-    monkeypatch.setattr(
-        pipeline_flow, "transform_bronze_file", mock_transform
-    )
-    monkeypatch.setattr(
-        pipeline_flow, "build_gold", mock_gold
-    )
-    monkeypatch.setattr(
-        pipeline_flow, "load_latest_batches", mock_load
-    )
+    monkeypatch.setattr(pipeline_flow, "get_latest_stored_date", mock_watermark)
+    monkeypatch.setattr(pipeline_flow, "extract_and_save", mock_extract)
+    monkeypatch.setattr(pipeline_flow, "transform_bronze_file", mock_transform)
+    monkeypatch.setattr(pipeline_flow, "build_gold", mock_gold)
+    monkeypatch.setattr(pipeline_flow, "load_latest_batches", mock_load)
 
     # Run the pipeline with explicit backfill dates
     pipeline_flow.traffic_crashes_pipeline(

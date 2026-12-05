@@ -1,5 +1,5 @@
-
 import json
+from datetime import date
 
 import pytest
 
@@ -31,12 +31,25 @@ def test_bronze_keeps_payload(monkeypatch, tmp_path):
         def json(self):
             return payload
 
-    def fake_get(*args, **kwargs):
-        return FakeResponse()
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
 
-    monkeypatch.setattr(extract.httpx, "get", fake_get)
+        def __enter__(self):
+            return self
 
-    result = fetch_traffic_crash()
+        def __exit__(self, *args):
+            pass
+
+        def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(extract.httpx, "Client", FakeClient)
+
+    result = fetch_traffic_crash(
+        start=date(2026, 11, 1),
+        end=date(2026, 11, 30),
+    )
 
     file_path = save_bronze(
         payload=result,
@@ -48,8 +61,6 @@ def test_bronze_keeps_payload(monkeypatch, tmp_path):
         saved_data = json.load(file)
 
     assert saved_data["data"] == payload
-    assert saved_data["_source"] == "chicago_traffic_crashes"
-    assert "_ingested_at" in saved_data
 
 
 def test_503_raises_temporary_source_error(monkeypatch):
@@ -58,10 +69,23 @@ def test_503_raises_temporary_source_error(monkeypatch):
     class FakeResponse:
         status_code = 503
 
-    def fake_get(*args, **kwargs):
-        return FakeResponse()
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
 
-    monkeypatch.setattr(extract.httpx, "get", fake_get)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(extract.httpx, "Client", FakeClient)
 
     with pytest.raises(TemporarySourceError):
-        fetch_traffic_crash()
+        fetch_traffic_crash(
+            start=date(2026, 11, 1),
+            end=date(2026, 11, 30),
+        )

@@ -1,9 +1,19 @@
-
 """Validate Bronze data and produce clean Silver data."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
+from contextlib import nullcontext
+import tempfile
+from pathlib import PurePosixPath
+
+from data_engineering_pipeline.config import STORAGE_BACKEND
+from data_engineering_pipeline.storage import (
+    SUPABASE_PREFIX,
+    download_file,
+    upload_file,
+)
 
 # validation stage: checks whether the data is acceptable
 def validate_record(record: dict) -> list:
@@ -51,14 +61,12 @@ def validate_record(record: dict) -> list:
         errors.append("crash_date cannot be empty")
     else:
         try:
-            parsed_date = datetime.fromisoformat(
-                str(crash_date).replace("Z", "+00:00")
-            )
+            parsed_date = datetime.fromisoformat(str(crash_date).replace("Z", "+00:00"))
 
             if parsed_date.tzinfo is None:
-                parsed_date = parsed_date.replace(tzinfo=timezone.utc)
+                parsed_date = parsed_date.replace(tzinfo=UTC)
 
-            if parsed_date > datetime.now(timezone.utc):
+            if parsed_date > datetime.now(UTC):
                 errors.append("crash_date cannot be in the future")
 
         except ValueError:
@@ -66,11 +74,12 @@ def validate_record(record: dict) -> list:
 
     return errors
 
+
 # transformation stage: changes the format of the acceptable data.
 def transform_record(record: dict) -> dict:
     """Clean and standardize a valid record."""
 
-    #retrieves records that has passed validation.
+    # retrieves records that has passed validation.
     cleaned = record.copy()
 
     # Standardize text fields
@@ -89,62 +98,127 @@ def transform_record(record: dict) -> dict:
     return cleaned
 
 
+
 def transform_bronze_file(
-    bronze_file: str,
+    bronze_file: str | Path,
     silver_dir: str = "data/silver",
     quarantine_dir: str = "data/quarantine",
-) -> tuple[Path, Path | None]:
+) -> tuple[str | Path, str | Path | None]:
     """Read Bronze data, validate it and save Silver output."""
 
-    with open(bronze_file, encoding="utf-8") as file:
-        bronze_data = json.load(file)
+    bronze_ref = str(bronze_file)
+    is_supabase = STORAGE_BACKEND == "supabase"
 
-    records = bronze_data["data"]
+    # Supabase processing uses temporary local files.
+    temp_context = (
+        tempfile.TemporaryDirectory()
+        if is_supabase
+        else nullcontext(None)
+    )
 
-    valid_records = []
-    rejected_records = []
+    with temp_context as temp_dir:
 
-    for record in records:
-        errors = validate_record(record)
+        if is_supabase:
+            work_dir = Path(temp_dir)
 
-        if errors:
-            rejected_records.append({
-                "record": record,
-                "errors": errors
-            })
+            # Download remote Bronze data when necessary.
+            if bronze_ref.startswith(SUPABASE_PREFIX):
+                bronze_path = download_file(
+                    bronze_ref,
+                    work_dir / "bronze" / PurePosixPath(
+                        bronze_ref.removeprefix(SUPABASE_PREFIX)
+                    ).name,
+                )
+            else:
+                bronze_path = Path(bronze_ref)
+
+            # Temporary output directories.
+            silver_output_dir = work_dir / "silver"
+            quarantine_output_dir = work_dir / "quarantine"
+
         else:
-            valid_records.append(transform_record(record))
+            bronze_path = Path(bronze_ref)
+            silver_output_dir = Path(silver_dir)
+            quarantine_output_dir = Path(quarantine_dir)
 
-    # Create Silver output directory
-    date_folder = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    output_dir = Path(silver_dir) / f"ingest_date={date_folder}"
-    output_dir.mkdir(parents=True, exist_ok=True)
+        # Read Bronze data.
+        with bronze_path.open(encoding="utf-8") as file:
+            bronze_data = json.load(file)
 
-    silver_file = output_dir / f"{Path(bronze_file).stem}.json"
+        records = bronze_data["data"]
 
-    with silver_file.open("w", encoding="utf-8") as file:
-        json.dump(valid_records, file, indent=4, ensure_ascii=False)
+        valid_records = []
+        rejected_records = []
 
-    # Keep rejected records separately for investigation
-    quarantine_file = None
+        # Validate and transform each record.
+        for record in records:
+            errors = validate_record(record)
 
-    if rejected_records:
-        quarantine_output = (
-            Path(quarantine_dir) / f"ingest_date={date_folder}"
-        )
-        quarantine_output.mkdir(parents=True, exist_ok=True)
+            if errors:
+                rejected_records.append(
+                    {"record": record, "errors": errors}
+                )
+            else:
+                valid_records.append(transform_record(record))
 
-        quarantine_file = (
-            quarantine_output / f"{Path(bronze_file).stem}.json"
-        )
+        # Create date-partitioned output directories.
+        date_folder = datetime.now(UTC).strftime("%Y-%m-%d")
+        partition = f"ingest_date={date_folder}"
 
-        with quarantine_file.open("w", encoding="utf-8") as file:
-            json.dump(rejected_records, file, indent=4, ensure_ascii=False)
-            
-    #Prints transformation summary
-    print(f"Total records: {len(records)}")
-    print(f"Valid records: {len(valid_records)}")
-    print(f"Rejected records: {len(rejected_records)}")
-    print(f"Silver file: {silver_file}")
+        silver_dir_path = silver_output_dir / partition
+        silver_dir_path.mkdir(parents=True, exist_ok=True)
 
-    return silver_file, quarantine_file
+        silver_file = silver_dir_path / f"{bronze_path.stem}.json"
+
+        with silver_file.open("w", encoding="utf-8") as file:
+            json.dump(valid_records, file, indent=4, ensure_ascii=False)
+
+        # Save rejected records separately.
+        quarantine_file = None
+
+        if rejected_records:
+            quarantine_dir_path = quarantine_output_dir / partition
+            quarantine_dir_path.mkdir(parents=True, exist_ok=True)
+
+            quarantine_file = (
+                quarantine_dir_path / f"{bronze_path.stem}.json"
+            )
+
+            with quarantine_file.open("w", encoding="utf-8") as file:
+                json.dump(
+                    rejected_records,
+                    file,
+                    indent=4,
+                    ensure_ascii=False,
+                )
+
+        # Upload outputs when Supabase is active.
+        if is_supabase:
+            silver_result = upload_file(
+                silver_file,
+                object_path=f"silver/{partition}/{silver_file.name}",
+            )
+
+            quarantine_result = None
+
+            if quarantine_file is not None:
+                quarantine_result = upload_file(
+                    quarantine_file,
+                    object_path=(
+                        f"quarantine/{partition}/{quarantine_file.name}"
+                    ),
+                )
+
+        else:
+            silver_result = silver_file
+            quarantine_result = quarantine_file
+
+        # Print transformation summary.
+        print(f"Total records: {len(records)}")
+        print(f"Valid records: {len(valid_records)}")
+        print(f"Rejected records: {len(rejected_records)}")
+        print(f"Silver file reference: {silver_result}")
+        print(f"Quarantine file reference: {quarantine_result}")
+
+        return silver_result, quarantine_result
+

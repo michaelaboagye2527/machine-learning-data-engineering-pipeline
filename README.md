@@ -255,10 +255,7 @@ uv run python -m data_engineering_pipeline.flow
 For a historical backfill, the flow accepts explicit start and end dates. For example:
 
 ```python
-traffic_crashes_pipeline(
-    start="2025-01-01",
-    end="2025-01-31"
-)
+traffic_crashes_pipeline(start="2025-01-01", end="2025-01-31")
 ```
 
 ### 5. Run automated tests
