@@ -1,3 +1,4 @@
+
 """Central configuration for the Chicago traffic crashes data pipeline."""
 
 import os
@@ -6,25 +7,54 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def get_config_value(env_name: str, secret_block_name: str) -> str | None:
+    """Read a local environment variable or retrieve its Prefect Secret."""
+
+    value = os.getenv(env_name)
+
+    if value:
+        return value
+
+    # Only retrieve Prefect Secrets when explicitly enabled.
+    if os.getenv("PREFECT_LOAD_SECRETS", "").lower() != "true":
+        return None
+
+    from prefect.blocks.system import Secret
+
+    try:
+        return Secret.load(secret_block_name).get()
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not retrieve the Prefect Secret for {env_name}."
+        ) from exc
+
+
 # Database configuration
-# PostgreSQL connection string is read from .env.
-# If unavailable, use SQLite for local development.
-DATABASE_URL = os.getenv("DATABASE_URL")
+DATABASE_URL = get_config_value(
+    "DATABASE_URL",
+    "pipeline-database-url",
+)
 
 DATABASE = DATABASE_URL or "data/pipeline.sqlite3"
 
 IS_POSTGRES = DATABASE.startswith(("postgresql://", "postgres://"))
 
-# Raw data storage (Bronze layer)
-# Storage configuration
-# Supports local filesystem and Supabase Storage.
 
+# Storage configuration
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").lower()
 
 BRONZE_DIR = os.getenv("BRONZE_DIR") or "data/bronze"
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY")
+SUPABASE_URL = get_config_value(
+    "SUPABASE_URL",
+    "pipeline-supabase-url",
+)
+
+SUPABASE_SECRET_KEY = get_config_value(
+    "SUPABASE_SECRET_KEY",
+    "pipeline-supabase-secret-key",
+)
 
 SUPABASE_BUCKET = os.getenv(
     "SUPABASE_BUCKET",
@@ -43,10 +73,16 @@ if STORAGE_BACKEND == "supabase":
             "when using Supabase Storage."
         )
 
+
 # Chicago Data Portal API configuration
 API_URL = "https://data.cityofchicago.org/resource/u6pd-qa9d.json"
 
-CHICAGO_APP_TOKEN = os.getenv("CHICAGO_APP_TOKEN")
+CHICAGO_APP_TOKEN = get_config_value(
+    "CHICAGO_APP_TOKEN",
+    "pipeline-chicago-app-token",
+)
+
+
 
 # Data ingestion settings
 FIRST_LOAD_DAYS = 30

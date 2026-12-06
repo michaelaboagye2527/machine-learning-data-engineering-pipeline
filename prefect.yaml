@@ -32,9 +32,15 @@ deployments:
       - data-engineering
     description: Daily Chicago traffic crashes data pipeline.
     entrypoint: src/data_engineering_pipeline/flow.py:traffic_crashes_pipeline
+    
     work_pool:
       name: custom-managed-pool
       work_queue_name: default
       job_variables:
         image: prefecthq/prefect:3-python3.14
         compute_profile: small
+        env:
+          PREFECT_LOAD_SECRET: "true"
+          SUPABASE_BUCKET: "traffic-crash-data"
+          STORAGE_BACKEND: "supabase"
+
