@@ -1,23 +1,40 @@
-# How Prefect Cloud gets and runs this project's code.
-name: machine-learning-data-engineering-pipeline
 
-# Before every run, Prefect clones the repository and moves into src/,
-# so that `import data_engineering_pipeline` works.
+name: chicago-traffic-crashes-pipeline
+
+prefect-version: 3.9.4
+
+build: null
+push: null
+
+
+
 pull:
   - prefect.deployments.steps.git_clone:
-      id: clone
+      id: clone-step
       repository: https://github.com/michaelaboagye2527/machine-learning-data-engineering-pipeline.git
       branch: main
-  - prefect.deployments.steps.set_working_directory:
-      directory: "{{ clone.directory }}/src"
+
+  - prefect.deployments.steps.pip_install_requirements:
+      directory: "{{ clone-step.directory }}"
+      requirements_file: requirements.txt
+
+  - prefect.deployments.steps.run_shell_script:
+      directory: "{{ clone-step.directory }}"
+      script: python -m pip install --no-deps .
+
+
 
 deployments:
-  - name: hello
-    entrypoint: data_engineering_pipeline/example_code.py:hello_pipeline
-    parameters:
-      name: Prefect Cloud
+  - name: chicago-traffic-crashes-daily
+    version: null
+    tags:
+      - chicago-traffic-crashes
+      - data-engineering
+    description: Daily Chicago traffic crashes data pipeline.
+    entrypoint: src/data_engineering_pipeline/flow.py:traffic_crashes_pipeline
     work_pool:
       name: custom-managed-pool
-    schedules:
-     - cron: "0 9 * * 1-5"
-       timezone: Africa/Accra
+      work_queue_name: default
+      job_variables:
+        image: prefecthq/prefect:3-python3.14
+        compute_profile: small
