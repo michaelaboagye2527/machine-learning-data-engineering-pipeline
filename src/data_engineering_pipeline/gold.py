@@ -1,12 +1,11 @@
 """Build Gold data for traffic injury prediction using Polars."""
 
 import json
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
-
-import tempfile
 
 from data_engineering_pipeline.config import STORAGE_BACKEND
 from data_engineering_pipeline.storage import (
@@ -14,7 +13,6 @@ from data_engineering_pipeline.storage import (
     download_file,
     upload_file,
 )
-
 
 SILVER_DIR = Path("data/silver")
 GOLD_DIR = Path("data/gold")

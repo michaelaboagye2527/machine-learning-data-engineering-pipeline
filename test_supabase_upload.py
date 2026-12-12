@@ -1,7 +1,7 @@
-import os
 import json
-import httpx
+import os
 
+import httpx
 from dotenv import load_dotenv
 from supabase import ClientOptions, create_client
 

@@ -2,14 +2,12 @@
 
 import json
 import sqlite3
+import tempfile
 from datetime import date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import polars as pl
 import psycopg
-
-import tempfile
-from pathlib import Path, PurePosixPath
 
 from data_engineering_pipeline.config import DATABASE, STORAGE_BACKEND
 from data_engineering_pipeline.gold import (

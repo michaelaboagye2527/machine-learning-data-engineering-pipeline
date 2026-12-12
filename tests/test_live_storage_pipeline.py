@@ -25,7 +25,6 @@ from data_engineering_pipeline.storage import (
 )
 from data_engineering_pipeline.transform import transform_bronze_file
 
-
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_LIVE_INTEGRATION") != "1" or STORAGE_BACKEND != "supabase" or not IS_POSTGRES,
     reason=(

@@ -1,12 +1,10 @@
 """Validate Bronze data and produce clean Silver data."""
 
 import json
-from datetime import UTC, datetime
-from pathlib import Path
-
-from contextlib import nullcontext
 import tempfile
-from pathlib import PurePosixPath
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
 
 from data_engineering_pipeline.config import STORAGE_BACKEND
 from data_engineering_pipeline.storage import (

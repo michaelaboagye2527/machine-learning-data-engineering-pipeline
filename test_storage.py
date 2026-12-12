@@ -1,10 +1,10 @@
 from pathlib import Path
 
 from data_engineering_pipeline.storage import (
-    upload_file,
+    delete_file,
     download_file,
     list_files,
-    delete_file,
+    upload_file,
 )
 
 sample_file = Path("sample_storage_test.txt")

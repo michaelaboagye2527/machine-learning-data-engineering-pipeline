@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -9,11 +10,8 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-import tempfile
-
 from data_engineering_pipeline.config import STORAGE_BACKEND
 from data_engineering_pipeline.storage import upload_file
-
 
 load_dotenv()
 
