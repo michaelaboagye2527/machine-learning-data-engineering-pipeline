@@ -117,7 +117,7 @@ def load_silver_data(silver_file: Path) -> pl.DataFrame:
 def _build_gold_from_local_silver(
     silver_file: str | Path | None = None,
     gold_dir: str | Path = GOLD_DIR,
-    ) -> Path:
+) -> Path:
     """Build Gold Parquet data from a locally available Silver file."""
 
     # Locate the Silver file automatically unless one is supplied.
@@ -290,10 +290,7 @@ def build_gold(
 
     # Supabase production requires an explicit Silver reference.
     if silver_file is None:
-        raise ValueError(
-            "A Silver file reference must be provided when "
-            "using Supabase Storage."
-        )
+        raise ValueError("A Silver file reference must be provided when using Supabase Storage.")
 
     silver_ref = str(silver_file)
 
@@ -323,9 +320,7 @@ def build_gold(
         # Preserve the processing date in the Supabase object path.
         partition = gold_file.parent.name
 
-        object_path = (
-            f"gold/{partition}/{gold_file.name}"
-        )
+        object_path = f"gold/{partition}/{gold_file.name}"
 
         # Upload the resulting Parquet file.
         gold_ref = upload_file(
@@ -336,6 +331,7 @@ def build_gold(
         print(f"Gold file uploaded: {gold_ref}")
 
         return gold_ref
+
 
 if __name__ == "__main__":
     build_gold()

@@ -1,4 +1,3 @@
-
 """Manage local and Supabase Storage file operations."""
 
 import mimetypes
@@ -111,9 +110,7 @@ def download_file(
 
     # Handle Supabase objects.
     if STORAGE_BACKEND != "supabase":
-        raise ValueError(
-            "Cannot download a Supabase object when local storage is active."
-        )
+        raise ValueError("Cannot download a Supabase object when local storage is active.")
 
     object_path = file_ref.removeprefix(SUPABASE_PREFIX)
 

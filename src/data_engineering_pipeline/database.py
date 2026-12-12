@@ -367,22 +367,13 @@ def load_latest_batches(
     if STORAGE_BACKEND == "supabase":
         if silver_file is None or gold_file is None:
             raise ValueError(
-                "Both Silver and Gold file references must be provided "
-                "when using Supabase Storage."
+                "Both Silver and Gold file references must be provided when using Supabase Storage."
             )
 
     else:
-        silver_file = (
-            Path(silver_file)
-            if silver_file is not None
-            else find_latest_silver_file()
-        )
+        silver_file = Path(silver_file) if silver_file is not None else find_latest_silver_file()
 
-        gold_file = (
-            Path(gold_file)
-            if gold_file is not None
-            else find_latest_gold_file()
-        )
+        gold_file = Path(gold_file) if gold_file is not None else find_latest_gold_file()
 
     silver_ref = str(silver_file)
     gold_ref = str(gold_file)

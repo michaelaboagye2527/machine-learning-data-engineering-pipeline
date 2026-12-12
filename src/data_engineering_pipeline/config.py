@@ -1,4 +1,3 @@
-
 """Central configuration for the Chicago traffic crashes data pipeline."""
 
 import os
@@ -25,9 +24,7 @@ def get_config_value(env_name: str, secret_block_name: str) -> str | None:
     try:
         return Secret.load(secret_block_name).get()
     except Exception as exc:
-        raise RuntimeError(
-            f"Could not retrieve the Prefect Secret for {env_name}."
-        ) from exc
+        raise RuntimeError(f"Could not retrieve the Prefect Secret for {env_name}.") from exc
 
 
 # Database configuration
@@ -62,15 +59,12 @@ SUPABASE_BUCKET = os.getenv(
 )
 
 if STORAGE_BACKEND not in ("local", "supabase"):
-    raise ValueError(
-        "STORAGE_BACKEND must be either 'local' or 'supabase'."
-    )
+    raise ValueError("STORAGE_BACKEND must be either 'local' or 'supabase'.")
 
 if STORAGE_BACKEND == "supabase":
     if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
         raise ValueError(
-            "SUPABASE_URL and SUPABASE_SECRET_KEY are required "
-            "when using Supabase Storage."
+            "SUPABASE_URL and SUPABASE_SECRET_KEY are required when using Supabase Storage."
         )
 
 
@@ -81,7 +75,6 @@ CHICAGO_APP_TOKEN = get_config_value(
     "CHICAGO_APP_TOKEN",
     "pipeline-chicago-app-token",
 )
-
 
 
 # Data ingestion settings

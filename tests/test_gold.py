@@ -1,4 +1,3 @@
-
 import json
 
 import polars as pl
@@ -90,6 +89,4 @@ def test_build_gold_from_supabase_reference(tmp_path, monkeypatch):
 
     assert result.startswith("supabase://")
     assert uploaded["object_path"].startswith("gold/ingest_date=")
-    assert uploaded["object_path"].endswith(
-        "traffic_injury_prediction.parquet"
-    )
+    assert uploaded["object_path"].endswith("traffic_injury_prediction.parquet")

@@ -15,6 +15,7 @@ from data_engineering_pipeline.storage import (
     upload_file,
 )
 
+
 # validation stage: checks whether the data is acceptable
 def validate_record(record: dict) -> list:
     """Return a list of validation errors for one record."""
@@ -38,7 +39,7 @@ def validate_record(record: dict) -> list:
             if not 0 <= age_value <= 120:
                 errors.append("age must be between 0 and 120")
 
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             errors.append("age must be numeric")
 
     # Validate BAC result when provided
@@ -51,7 +52,7 @@ def validate_record(record: dict) -> list:
             if bac_value < 0:
                 errors.append("bac_result_value cannot be negative")
 
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             errors.append("bac_result_value must be numeric")
 
     # Validate crash date (mandatory and not in the future)
@@ -98,7 +99,6 @@ def transform_record(record: dict) -> dict:
     return cleaned
 
 
-
 def transform_bronze_file(
     bronze_file: str | Path,
     silver_dir: str = "data/silver",
@@ -110,14 +110,9 @@ def transform_bronze_file(
     is_supabase = STORAGE_BACKEND == "supabase"
 
     # Supabase processing uses temporary local files.
-    temp_context = (
-        tempfile.TemporaryDirectory()
-        if is_supabase
-        else nullcontext(None)
-    )
+    temp_context = tempfile.TemporaryDirectory() if is_supabase else nullcontext(None)
 
     with temp_context as temp_dir:
-
         if is_supabase:
             work_dir = Path(temp_dir)
 
@@ -125,9 +120,9 @@ def transform_bronze_file(
             if bronze_ref.startswith(SUPABASE_PREFIX):
                 bronze_path = download_file(
                     bronze_ref,
-                    work_dir / "bronze" / PurePosixPath(
-                        bronze_ref.removeprefix(SUPABASE_PREFIX)
-                    ).name,
+                    work_dir
+                    / "bronze"
+                    / PurePosixPath(bronze_ref.removeprefix(SUPABASE_PREFIX)).name,
                 )
             else:
                 bronze_path = Path(bronze_ref)
@@ -155,9 +150,7 @@ def transform_bronze_file(
             errors = validate_record(record)
 
             if errors:
-                rejected_records.append(
-                    {"record": record, "errors": errors}
-                )
+                rejected_records.append({"record": record, "errors": errors})
             else:
                 valid_records.append(transform_record(record))
 
@@ -180,9 +173,7 @@ def transform_bronze_file(
             quarantine_dir_path = quarantine_output_dir / partition
             quarantine_dir_path.mkdir(parents=True, exist_ok=True)
 
-            quarantine_file = (
-                quarantine_dir_path / f"{bronze_path.stem}.json"
-            )
+            quarantine_file = quarantine_dir_path / f"{bronze_path.stem}.json"
 
             with quarantine_file.open("w", encoding="utf-8") as file:
                 json.dump(
@@ -204,9 +195,7 @@ def transform_bronze_file(
             if quarantine_file is not None:
                 quarantine_result = upload_file(
                     quarantine_file,
-                    object_path=(
-                        f"quarantine/{partition}/{quarantine_file.name}"
-                    ),
+                    object_path=(f"quarantine/{partition}/{quarantine_file.name}"),
                 )
 
         else:
@@ -221,4 +210,3 @@ def transform_bronze_file(
         print(f"Quarantine file reference: {quarantine_result}")
 
         return silver_result, quarantine_result
-

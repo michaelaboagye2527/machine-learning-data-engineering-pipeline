@@ -1,4 +1,3 @@
-
 """Live end-to-end integration test for Supabase Storage and PostgreSQL."""
 
 import os
@@ -28,12 +27,9 @@ from data_engineering_pipeline.transform import transform_bronze_file
 
 
 pytestmark = pytest.mark.skipif(
-    os.getenv("RUN_LIVE_INTEGRATION") != "1"
-    or STORAGE_BACKEND != "supabase"
-    or not IS_POSTGRES,
+    os.getenv("RUN_LIVE_INTEGRATION") != "1" or STORAGE_BACKEND != "supabase" or not IS_POSTGRES,
     reason=(
-        "Set RUN_LIVE_INTEGRATION=1 and configure Supabase "
-        "Storage and PostgreSQL to run this test."
+        "Set RUN_LIVE_INTEGRATION=1 and configure Supabase Storage and PostgreSQL to run this test."
     ),
 )
 
@@ -185,8 +181,7 @@ def test_live_supabase_pipeline(tmp_path: Path):
 
                     if table_exists:
                         connection.execute(
-                            f'DELETE FROM "{table_name}" '
-                            "WHERE person_id = ANY(%s)",
+                            f'DELETE FROM "{table_name}" WHERE person_id = ANY(%s)',
                             (test_ids,),
                         )
 

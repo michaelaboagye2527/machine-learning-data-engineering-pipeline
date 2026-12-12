@@ -97,7 +97,6 @@ def fetch_traffic_crash(
         raise TemporarySourceError(f"Temporary network error: {exc}") from exc
 
 
-
 def save_bronze(
     payload: list,
     source: str = API_URL,
@@ -145,8 +144,6 @@ def save_bronze(
     return file_ref
 
 
-
-
 def extract_and_save(
     start: date | None = None,
     end: date | None = None,
@@ -160,4 +157,3 @@ def extract_and_save(
     print(f"Bronze file reference: {file_ref}")
 
     return file_ref
-
