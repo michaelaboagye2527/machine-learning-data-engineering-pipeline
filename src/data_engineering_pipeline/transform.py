@@ -1,17 +1,44 @@
 """Validate Bronze data and produce clean Silver data."""
 
 import json
+import logging
 import tempfile
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from data_engineering_pipeline.config import STORAGE_BACKEND
+from data_engineering_pipeline.config import (
+    REQUIRED_COLUMNS,
+    SCHEMA,
+    STORAGE_BACKEND,
+)
 from data_engineering_pipeline.storage import (
     SUPABASE_PREFIX,
     download_file,
     upload_file,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def detect_schema_drift(incoming_columns: set[str]) -> None:
+    """Detect missing required columns and unexpected source columns."""
+    expected_columns = set(SCHEMA.keys())
+    required_columns = set(REQUIRED_COLUMNS)
+
+    missing_required = required_columns - incoming_columns
+    unexpected_columns = incoming_columns - expected_columns
+
+    if missing_required:
+        raise ValueError(f"Incoming data is missing required columns: {sorted(missing_required)}")
+
+    if unexpected_columns:
+        logger.warning(
+            "Schema drift detected. Unexpected columns found: %s",
+            sorted(unexpected_columns),
+        )
+    else:
+        logger.info("No schema drift detected.")
 
 
 # validation stage: checks whether the data is acceptable
@@ -139,6 +166,14 @@ def transform_bronze_file(
             bronze_data = json.load(file)
 
         records = bronze_data["data"]
+
+        # Detect schema drift before processing records.
+        if records:
+            incoming_columns = {column for record in records for column in record.keys()}
+
+            detect_schema_drift(incoming_columns)
+        else:
+            logger.info("No records returned. Skipping schema drift detection.")
 
         valid_records = []
         rejected_records = []

@@ -14,6 +14,7 @@ from data_engineering_pipeline.transform import (
 def valid_record():
     return {
         "person_id": "12345",
+        "person_type": "DRIVER",
         "crash_record_id": "CR001",
         "age": "30",
         "bac_result_value": "0.05",
@@ -21,9 +22,7 @@ def valid_record():
     }
 
 
-# ==========================================
 # 1. VALIDATE_RECORD TESTS
-# ==========================================
 
 
 def test_valid_record_returns_no_errors(valid_record):
@@ -132,9 +131,7 @@ def test_multiple_validation_errors_are_returned(
     assert len(errors) == 3
 
 
-# ==========================================
 # 2. TRANSFORM_RECORD TESTS
-# ==========================================
 
 
 def test_transform_record_trims_whitespace(valid_record):
@@ -196,9 +193,7 @@ def test_transform_record_does_not_modify_original(
     assert valid_record == original
 
 
-# ==========================================
 # 3. TRANSFORM_BRONZE_FILE TESTS
-# ==========================================
 
 
 def test_valid_records_are_saved_to_silver(tmp_path, valid_record):
