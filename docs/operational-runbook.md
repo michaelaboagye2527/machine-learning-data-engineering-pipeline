@@ -369,19 +369,19 @@ Note: The current workflow validates code quality and tests; it does not indepen
 
 ## 14. Operational Readiness Checklist
 
-- [ ] Prefect Cloud deployment is registered.
-- [ ] Work pool is configured and operational.
-- [ ] Scheduled execution is configured.
-- [ ] Database connection is verified.
-- [ ] Object storage configuration is verified.
-- [ ] Environment variables and secrets are configured.
-- [ ] Data quality validation is implemented.
-- [ ] Database transactions and upserts are implemented.
-- [ ] Failure notification automation is configured and tested.
-- [ ] Unit tests pass.
-- [ ] Ruff checks pass.
-- [ ] GitHub Actions quality checks pass.
-- [ ] Operational documentation is maintained.
+-  Prefect Cloud deployment is registered.
+-  Work pool is configured and operational.
+-  Scheduled execution is configured.
+-  Database connection is verified.
+-  Object storage configuration is verified.
+-  Environment variables and secrets are configured.
+-  Data quality validation is implemented.
+-  Database transactions and upserts are implemented.
+-  Failure notification automation is configured and tested.
+-  Unit tests pass.
+-  Ruff checks pass.
+-  GitHub Actions quality checks pass.
+-  Operational documentation is maintained.
 
 ---
 
